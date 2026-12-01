@@ -1,6 +1,7 @@
 const supabase = require('../config/supabaseClient');
 const equipmentService = require('./equipmentService');
 const { hashBuffer } = require('./rawOperationalDocumentParserService');
+const {recordPpuDocumentaryEvidence,validDay}=require('./ppuSerialAvailabilityGuardService');
 
 function key(pn, sn) { return `${String(pn||'').toUpperCase()}::${String(sn||'').toUpperCase().replace(/\s+/g,'')}`; }
 function chunks(list,size=300){ const out=[]; for(let i=0;i<list.length;i+=size) out.push(list.slice(i,i+size)); return out; }
@@ -80,31 +81,27 @@ async function ensureIdentities(rows, {fileName, user, origin='FONTE_OPERACIONAL
   return {byKey, created, existing:Math.max(0, unique.size-created)};
 }
 
-async function importPpuInventoryEquipmentSnapshot(parsed,{buffer,fileName,user}={}){
-  const fileHash=hashBuffer(buffer);
+async function importPpuInventoryEquipmentSnapshot(parsed,{buffer,fileName,user,sourceHash,capturedAt,observedOn}={}){
+  const fileHash=sourceHash||hashBuffer(buffer);
+  if(sourceHash&&(!/^[a-f0-9]{64}$/.test(sourceHash)||!Number.isFinite(Date.parse(capturedAt))))throw new Error('Fonte persistida do Livro inválida.');
   const rows=(parsed.items||[]).filter((row)=>row?.pn&&row?.sn);
+  if(!validDay(observedOn))throw new Error('Data operacional do Inventário Geral obrigatória.');
   const ensured=await ensureIdentities(rows,{fileName,user,origin:'INVENTARIO_PPU'});
   let events=0,conflicts=0,same=0,historical=0,ignored=0;
-  const snapshotTime=new Date().toISOString();
+  const normalizedLoc=v=>String(v??'').trim().toUpperCase().replace(/\s+/g,' ');
+  const policies=new Map();
+  for(const part of chunks([...new Set(rows.map(r=>normalizedLoc(r.localizacao)))],80)){
+    const {data,error}=await supabase.from('ppu_localizacoes_config').select('localizacao_normalizada,ativo,contabiliza_ppu,destino_contabilizacao,situacao_operacional').in('localizacao_normalizada',part);
+    if(error)throw error;
+    for(const p of data||[])policies.set(p.localizacao_normalizada,p);
+  }
   for(const row of rows){
     const equipment=ensured.byKey.get(key(row.pn,row.sn));
     if(!equipment){ignored++;continue;}
-    const local=String(row.localizacao||'').trim();
-    if(!local || ['NÃO DEFINIDO','NAO DEFINIDO','CONFLITO DE LOCALIZAÇÃO','CONFLITO DE LOCALIZACAO'].includes(local.toUpperCase())){ignored++;continue;}
-    const result=await equipmentService.registerLocationEvidence(equipment.id,{
-      tipo_evento:'INVENTARIO_PPU_LOCALIZACAO', data_evento:snapshotTime,
-      categoria_destino:'PPU', local_destino:local, anv_destino:null,
-      status_resultante:equipment.status_atual||'DESCONHECIDO',
-      condicao_resultante:equipment.condicao_atual||'DESCONHECIDA', confianca:'ALTA',
-      motivo:'Inventário Geral do PPU por Localização registra a posição física observada do PN+SN. Divergência com estado vigente exige reconciliação.',
-      payload:{source_section:row.source_section||'EQUIPAMENTOS',source_row:row.source_row||null,temporal_precision:'IMPORT_TIME_ONLY'},
-    },{
-      source_type:'INVENTARIO_PPU', origin_event:'INVENTARIO_PPU',
-      source_key:`PPU:${fileHash}:${row.source_row||''}:${row.pn}:${row.sn}`,
-      documento:fileName, arquivo:fileName, file_hash:fileHash, linha:row.source_row||null,
-      observacao:'Relatório oficial bruto do PPU; não resolve conflitos de localização sem Admin/Dono.',
-    },user,{automatico:true,confirmedTransition:false});
-    if(result.action==='CONFLICT') conflicts++; else if(result.action==='SAME_LOCATION') same++; else if(result.action==='HISTORICAL_EVENT') historical++; else if(result.action==='IGNORED_NO_LOCATION') ignored++; else events++;
+    const action=await recordPpuDocumentaryEvidence(equipmentService,equipment,row,{
+      fileHash,fileName,observedOn,user,policy:policies.get(normalizedLoc(row.localizacao))
+    });
+    if(action==='CONFLICT')conflicts++;else if(action==='SAME_LOCATION')same++;else if(action==='HISTORICAL_EVENT')historical++;else throw new Error('Resultado escritural não reconhecido.');
   }
   return {source_sha256:fileHash,created_identities:ensured.created,existing_identities:ensured.existing,events,conflicts,same,historical,ignored};
 }

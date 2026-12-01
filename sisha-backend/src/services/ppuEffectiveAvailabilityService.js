@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const {applySerialAvailabilityGuard,serialRow}=require('./ppuSerialAvailabilityGuardService');
 const { normalizePn, normalizeLocation } = require('./ppuExternalCustodyParserService');
 const { normalizeReceipt, normalizeLocation: normalizeLocrecLocation } = require('./locrecParserService');
 
@@ -50,7 +51,7 @@ function isOperationalPpuRow(row = {}) {
   return operationalQuantity(row) > 0;
 }
 
-function applyLocrecReceiptLocations(baseRows = [], locrecRows = []) {
+function applyLocrecReceiptLocations(baseRows = [], locrecRows = [], incorporatedGroups = new Set()) {
   const locrecMap = groupLocrecRowsForAvailability(locrecRows);
   const passthrough = [];
   const receiptGroups = new Map();
@@ -74,6 +75,23 @@ function applyLocrecReceiptLocations(baseRows = [], locrecRows = []) {
   receiptGroups.forEach((group) => {
     const template = group.rows[0] || {};
     const locrec = group.receiptNo && group.pn ? locrecMap.get(`${group.receiptNo}|${group.pn}`) : null;
+    // The view already reduced the temporary balance. LOCREC describes the full
+    // receipt, not the subset still pending. Once any item in the receipt/PN
+    // was incorporated, do not reuse the original allocations for the remainder.
+    const uncertain = group.rows.some(row=>incorporatedGroups.has(JSON.stringify([String(row.recebimento_id),group.pn])))
+      || new Set(group.rows.map(row=>String(row.recebimento_id))).size>1;
+    if (locrec && uncertain) {
+      for (const row of group.rows) projected.push({...row,
+        localizacao:'Localização a confirmar',locrec_consultivo:true,
+        locrec_status:'SALDO_REMANESCENTE_LOCAL_A_CONFIRMAR',locrec_destino_indicado:null});
+      return;
+    }
+    // LOCREC is grouped by receipt+PN; do not infer serial assignments.
+    if(group.rows.some(serialRow)){
+      for(const row of group.rows)projected.push({...row,locrec_consultivo:true,
+        locrec_status:'IDENTIDADE_SERIAL_A_CONFIRMAR',locrec_destino_indicado:null});
+      return;
+    }
     let remaining = round(group.quantity);
     const allocations = locrec
       ? Array.from(locrec.allocations.entries()).map(([location, data]) => ({ location, ...data }))
@@ -180,7 +198,7 @@ function aggregateBaseRows(rows = []) {
     if (!pn || !locNorm) return;
     const origem = clean(row.origem_saldo || 'PPU_OFICIAL').toUpperCase() || 'PPU_OFICIAL';
     const sn = clean(row.sn).toUpperCase().replace(/\s+/g, '') || null;
-    const discriminator = sn ? `SN:${sn}` : `REC:${row.recebimento_item_id || row.recebimento_id || index}`;
+    const discriminator = sn ? `SN:${sn}${origem.startsWith('RECIBO_PENDENTE')?':REC:'+String(row.recebimento_item_id||row.recebimento_id||index):''}` : `REC:${row.recebimento_item_id || row.recebimento_id || index}`;
     const key = `${pn}|${locNorm}|${origem}|${discriminator}`;
     if (!map.has(key)) {
       map.set(key, {
@@ -368,9 +386,13 @@ async function loadBaseRowsByPns(pns = []) {
   const supabase = getDb();
   const safe = [...new Set((pns || []).map(normalizePn).filter(Boolean))];
   if (!safe.length) return [];
-  const { data, error } = await supabase.from('v_sisha_ppu_disponibilidade').select('*').in('pn', safe);
-  if (error) throw error;
-  return data || [];
+  const rows=[];
+  for(let i=0;i<safe.length;i+=80)for(let offset=0;;offset+=500){
+    const {data,error}=await supabase.from('v_sisha_ppu_disponibilidade').select('*').in('pn',safe.slice(i,i+80)).order('origem_saldo').order('id').range(offset,offset+499);
+    if(error)throw error;
+    rows.push(...(data||[]));if((data||[]).length<500)break;
+  }
+  return rows;
 }
 
 async function loadAllBaseRows() {
@@ -415,6 +437,34 @@ async function loadActiveLocrecRowsByPns(pns = []) {
   return { available: true, active, rows };
 }
 
+async function loadIncorporatedReceiptGroups(baseRows = []) {
+  const db=getDb();
+  const ids=[...new Set(baseRows.filter(row=>clean(row.origem_saldo).toUpperCase().startsWith('RECIBO_PENDENTE'))
+    .map(row=>row.recebimento_id).filter(id=>id!=null))];
+  const groups=new Set();
+  const pageSize=500;
+  for(let i=0;i<ids.length;i+=80) {
+    const chunk=ids.slice(i,i+80);
+    for(let from=0;;from+=pageSize){
+      const {data,error}=await db.from('recebimento_itens')
+        .select('id,recebimento_id,pn').in('recebimento_id',chunk).eq('ativo',true)
+        .gt('quantidade_inventariada',0).order('id',{ascending:true}).range(from,from+pageSize-1);
+      if(error)throw error;
+      for(const row of data||[])groups.add(JSON.stringify([String(row.recebimento_id),normalizePn(row.pn)]));
+      if((data||[]).length<pageSize)break;
+    }
+  }
+  return groups;
+}
+
+async function guardEffectiveRows(rows){
+  if(process.env.PPU_RECEIPT_RECONCILIATION_ENABLED!=='true')return rows;
+  const pns=[...new Set(rows.filter(serialRow).map(r=>normalizePn(r.pn)).filter(Boolean))];
+  if(!pns.length)return rows;
+  const {data,error}=await getDb().rpc('sisha_ppu_r8hf2_serial_context',{p_pns:pns});
+  if(error)throw error;
+  return applySerialAvailabilityGuard(rows,data);
+}
 async function loadEffectivePpuRowsByPns(pns = []) {
   const safe = [...new Set((pns || []).map(normalizePn).filter(Boolean))];
   if (!safe.length) return [];
@@ -423,16 +473,20 @@ async function loadEffectivePpuRowsByPns(pns = []) {
     loadCustodyState({ pns: safe }),
     loadActiveLocrecRowsByPns(safe),
   ]);
-  const receiptAwareRows = locrecState.available ? applyLocrecReceiptLocations(baseRows, locrecState.rows) : baseRows;
-  return buildEffectivePpuAvailability(receiptAwareRows, state.items, state.decisions).rows;
+  const incorporatedGroups = locrecState.available && locrecState.rows.length
+    ? await loadIncorporatedReceiptGroups(baseRows) : new Set();
+  const receiptAwareRows = locrecState.available ? applyLocrecReceiptLocations(baseRows, locrecState.rows, incorporatedGroups) : baseRows;
+  return guardEffectiveRows(buildEffectivePpuAvailability(receiptAwareRows, state.items, state.decisions).rows);
 }
 
 async function loadAllEffectivePpuRows() {
   const [baseRows, state] = await Promise.all([loadAllBaseRows(), loadCustodyState()]);
   const safePns = [...new Set(baseRows.map((row) => normalizePn(row.pn)).filter(Boolean))];
   const locrecState = await loadActiveLocrecRowsByPns(safePns);
-  const receiptAwareRows = locrecState.available ? applyLocrecReceiptLocations(baseRows, locrecState.rows) : baseRows;
-  return buildEffectivePpuAvailability(receiptAwareRows, state.items, state.decisions).rows;
+  const incorporatedGroups = locrecState.available && locrecState.rows.length
+    ? await loadIncorporatedReceiptGroups(baseRows) : new Set();
+  const receiptAwareRows = locrecState.available ? applyLocrecReceiptLocations(baseRows, locrecState.rows, incorporatedGroups) : baseRows;
+  return guardEffectiveRows(buildEffectivePpuAvailability(receiptAwareRows, state.items, state.decisions).rows);
 }
 
 async function getExternalCustodyReconciliation() {

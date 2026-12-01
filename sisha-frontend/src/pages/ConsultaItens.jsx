@@ -8,7 +8,7 @@ const SOURCE_LABELS = {
     ITEMS: 'Cadastro base',
     DICIONARIO_MESTRE: 'Manual',
     ESTOQUE_PPU: 'Inventário PPU',
-    INVENTARIO_PPU_RASTREIO: 'Inventário PPU — rastreio físico',
+    INVENTARIO_PPU_RASTREIO: 'Inventário PPU — localização informada',
     SN_ESTOQUE_PPU: 'SN do inventário PPU',
     PPU_CUSTODIA_EXTERNA: 'PPU — custódia externa em caixa no CEIMSPA',
     LISDE: 'LISDE',
@@ -24,6 +24,20 @@ const SOURCE_LABELS = {
     SERVICE_BULLETIN: 'Publicação técnica (SB / PAN)',
     MANUAL_TECNICO_WTP: 'WTP / Manual técnico',
 };
+
+const SERIAL_REVIEW_LABELS = {
+    IDENTIDADE_SERIAL_A_CONFIRMAR: 'Número de série a conferir',
+    RECIBO_SERIAL_JA_ESCRITURADO: 'Equipamento já consta no inventário',
+    IDENTIDADE_SERIAL_DUPLICADA: 'Número de série repetido',
+    CADASTRO_SERIAL_A_CONFIRMAR: 'Cadastro do equipamento a conferir',
+    CONFLITO_DE_LOCALIZACAO: 'Informações de localização divergentes',
+    CUSTODIA_FORA_DO_PPU: 'Equipamento registrado em outro setor',
+    CUSTODIA_NAO_CONFIRMADA_NO_PPU: 'Presença no PPU não confirmada',
+    CONDICAO_TECNICA_NAO_LIBERADA: 'Condição não liberada para uso',
+    LOCALIZACAO_FISICA_NAO_CONFIRMADA: 'Localização ainda não confirmada',
+    DIVERGENCIA_ESCRITURAL_FISICA: 'Local informado difere do local registrado no Livro',
+};
+const serialReviewLabel = (reason) => SERIAL_REVIEW_LABELS[reason] || 'Equipamento requer conferência';
 
 const formatSource = (value) => SOURCE_LABELS[value] || value || 'N/A';
 const formatQuantity = (value) => Number(value || 0).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
@@ -301,21 +315,25 @@ export default function ConsultaItens() {
 
                             <div className="w-full md:w-auto md:min-w-[11rem] mt-0 md:mt-0 flex flex-col items-stretch md:items-end">
                                 <span className={`py-2.5 px-5 sm:px-6 rounded-xl text-lg sm:text-xl font-black shadow-sm text-center ${item.ppu_qtd > 0 ? 'bg-blue-600 text-white' : 'bg-slate-800 text-white'}`}>
-                                    PPU disponível: {formatQuantity(item.ppu_qtd || 0)} un
+                                    PPU {Number(item.ppu_serial_escritural_nao_confirmado_qtd||0)>0?'saldo para consulta':'disponível'}: {formatQuantity(item.ppu_qtd || 0)} un
                                 </span>
                                 {Number(item.ppu_custodia_qtd || 0) > 0 ? (
                                     <div className="mt-1 text-[10px] sm:text-[11px] font-black text-slate-500 text-center md:text-right">
                                         Controlado no PPU: {formatQuantity(item.ppu_total_controlado_qtd || 0)} un • em caixa: {formatQuantity(item.ppu_custodia_qtd || 0)} un
                                     </div>
                                 ) : null}
-                                {(item.ppu_qtd > 0 || (item.recibos_incorporados || []).some((row) => row.destino_estoque === 'PPU')) && (
+                                {Number(item.ppu_serial_escritural_nao_confirmado_qtd||0)>0&&<div className="mt-1 text-[11px] text-amber-700 font-bold">{formatQuantity(item.ppu_serial_escritural_nao_confirmado_qtd)} un de equipamentos registrados • falta confirmar localização ou condição de uso</div>}
+                                {Number(item.ppu_serial_em_conferencia_qtd||0)>0&&<div className="mt-1 text-[11px] text-amber-700 font-bold">Equipamentos que precisam de conferência: {formatQuantity(item.ppu_serial_em_conferencia_qtd)} • não disponíveis</div>}
+                                {(item.ppu_qtd > 0 || Number(item.ppu_serial_em_conferencia_qtd||0)>0 || (item.recibos_incorporados || []).some((row) => row.destino_estoque === 'PPU')) && (
                                     <div className="mt-2 w-full md:w-[23rem] space-y-1.5">
                                         {(item.ppu_detalhes || []).map((saldo, saldoIndex) => (
                                             <div key={`${saldo.origem_saldo}-${saldo.recebimento_item_id || saldoIndex}`} className={`text-[10px] sm:text-[11px] font-black px-2.5 py-2 rounded-lg border ${saldo.origem_saldo === 'RECIBO_PENDENTE' ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                                                 <span>{formatQuantity(saldo.quantidade)} un • {saldo.origem_saldo === 'RECIBO_PENDENTE' ? simplifyReceiptLocation(saldo.localizacao, saldo.numero_recibo) : saldo.localizacao}</span>
+                                                {saldo.serial_guard_status==='SALDO_ESCRITURAL_NAO_CONFIRMADO'&&<div className="text-amber-700 font-bold mt-1">Registrado no sistema — disponibilidade ainda não confirmada</div>}
+                                                {saldo.serial_guard_reason&&<div className="text-amber-700 font-bold mt-1">Não disponível — {serialReviewLabel(saldo.serial_guard_reason)}{saldo.localizacao_fisica_confirmada?' • local físico confirmado: '+saldo.localizacao_fisica_confirmada:''}</div>}
                                                 {saldo.origem_saldo === 'RECIBO_PENDENTE'
                                                     ? saldo.locrec_consultivo
-                                                        ? <span className="block mt-0.5">Recibo {saldo.numero_recibo || 'sem número'} • {saldo.locrec_status === 'AGUARDANDO_PROCESSAMENTO' ? 'LOCREC sem direcionamento — HANGAR' : saldo.locrec_status === 'PROCESSAMENTO_PARCIAL' ? 'LOCREC parcialmente processado' : 'localização informada pelo LOCREC'}</span>
+                                                        ? <span className="block mt-0.5">Recibo {saldo.numero_recibo || 'sem número'} • {saldo.locrec_status === 'SALDO_REMANESCENTE_LOCAL_A_CONFIRMAR' ? 'Saldo restante do Recibo — localização a confirmar após incorporação' : saldo.locrec_status === 'AGUARDANDO_PROCESSAMENTO' ? 'LOCREC sem direcionamento — HANGAR' : saldo.locrec_status === 'PROCESSAMENTO_PARCIAL' ? 'LOCREC parcialmente processado' : 'localização informada pelo LOCREC'}</span>
                                                         : <span className="block mt-0.5">Recibo {saldo.numero_recibo || 'sem número'} — aguardando incorporação ao inventário oficial</span>
                                                     : saldo.origem_saldo === 'PPU_CUSTODIA_EXTERNA'
                                                         ? <span className="block mt-0.5">Custódia PPU • localização física em caixa no CEIMSPA • não disponível operacionalmente</span>

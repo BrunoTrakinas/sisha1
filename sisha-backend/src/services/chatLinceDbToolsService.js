@@ -192,11 +192,12 @@ async function safeEffectivePpuSelect(pns = [], meta = {}) {
     }));
     return { table: 'v_sisha_ppu_disponibilidade_efetiva', ok: true, data: normalized, meta };
   } catch (error) {
-    return { table: 'v_sisha_ppu_disponibilidade_efetiva', ok: false, error: error.message, data: [], meta };
+    return { table: 'v_sisha_ppu_disponibilidade_efetiva', ok: false, error: 'Conferência de disponibilidade efetiva indisponível.', data: [], meta };
   }
 }
 
 function addSource(sources, result, label = '') {
+  if(result?.table==='v_sisha_ppu_disponibilidade_efetiva'&&!result.ok){sources.push({tabela:result.table,motivo:'Conferência PPU indisponível; não inferir saldo.',linhas:[],indisponivel:true});return;}
   if (result?.ok && Array.isArray(result.data) && result.data.length) {
     sources.push({ tabela: result.table, motivo: label || result.meta?.motivo || 'consulta segura do banco', linhas: result.data });
   }
@@ -232,9 +233,7 @@ function tableRows(sources = [], table = '') {
 
 function consolidatedPpuRows(sources = []) {
   const effective = tableRows(sources, 'v_sisha_ppu_disponibilidade_efetiva');
-  if (effective.length) return effective;
-  const consolidated = tableRows(sources, 'v_sisha_ppu_disponibilidade');
-  return consolidated.length ? consolidated : tableRows(sources, 'estoque_ppu');
+  return effective;
 }
 
 function consolidatedCeimspaRows(sources = []) {
@@ -245,7 +244,7 @@ function consolidatedCeimspaRows(sources = []) {
 function buildReceiptAnswer(question, sources, receiptCandidates = []) {
   const recibos = tableRows(sources, 'recebimentos');
   const itens = tableRows(sources, 'recebimento_itens');
-  const ppu = consolidatedPpuRows(sources);
+  const ppu = tableRows(sources, 'v_sisha_ppu_disponibilidade'); // documentary receipt balances only
   const ceimspa = consolidatedCeimspaRows(sources);
 
   if (!recibos.length && !itens.length && !ppu.length && !ceimspa.length) {
@@ -283,7 +282,7 @@ function buildReceiptAnswer(question, sources, receiptCandidates = []) {
 
   if (ppu.length) {
     if (itens.length) lines.push('');
-    lines.push('Também localizei reflexo na disponibilidade do PPU:');
+    lines.push('Também localizei saldo escritural no PPU (não comprova disponibilidade física):');
     ppu.slice(0, 12).forEach((item) => {
       const sourceLabel = item.origem_saldo === 'RECIBO_PENDENTE'
         ? `Recibo ${item.numero_recibo || ref} — saldo temporário`
@@ -373,7 +372,8 @@ function buildAvailabilityAnswer(question, sources, pns = []) {
       });
     }
   }
-  lines.push(`Disponibilidade consolidada do PPU: ${sumRows(ppu, ['quantidade'])} unidade(s) encontrada(s).`);
+  if(sources.some(s=>s.tabela==='v_sisha_ppu_disponibilidade_efetiva'&&s.indisponivel))lines.push('Disponibilidade do PPU não confirmada: conferência indisponível.');
+  else lines.push(`Disponibilidade consolidada do PPU: ${sumRows(ppu, ['quantidade'])} unidade(s) encontrada(s).`);
   if (ppu.length) {
     ppu.slice(0, 8).forEach((row) => {
       const sourceLabel = row.origem_saldo === 'RECIBO_PENDENTE'
@@ -853,7 +853,7 @@ async function runPnPrefixTool(question, sources, modules) {
     tasks.push(
       safeSelect('items', 'pn,nomenclatura,nsn', (query) => query.ilike('pn', `${prefix}%`), { motivo: `Cadastro mestre por prefixo ${prefix}`, limit: 500 }),
       safeSelect('dicionario_mestre', 'pn,pi,nsn,nomenclatura', (query) => query.ilike('pn', `${prefix}%`), { motivo: `Manual/dicionário por prefixo ${prefix}`, limit: 500 }),
-      safeSelect('v_sisha_ppu_disponibilidade_efetiva', 'pn,nomenclatura,nsn_pi,quantidade,localizacao', (query) => query.ilike('pn', `${prefix}%`), { motivo: `PPU por prefixo ${prefix}`, limit: 500 }),
+      (async()=>{const candidates=await safeSelect('v_sisha_ppu_disponibilidade','pn',q=>q.ilike('pn',`${prefix}%`),{limit:500});if(!candidates.ok)return {table:'v_sisha_ppu_disponibilidade_efetiva',ok:false,data:[]};return safeEffectivePpuSelect([...new Set(candidates.data.map(r=>r.pn))],{motivo:'Disponibilidade PPU por prefixo'});})(),
       safeSelect('v_sisha_ceimspa_disponibilidade', 'pn,pi,nomenclatura,quantidade,fonte_identificacao', (query) => query.ilike('pn', `${prefix}%`), { motivo: `CeIMSPA por prefixo ${prefix}`, limit: 500 }),
       safeSelect('compras_pds', 'pn,numero_pd,numero_oc,status_grupo,quantidade', (query) => query.ilike('pn', `${prefix}%`), { motivo: `PD/OC por prefixo ${prefix}`, limit: 500 }),
       safeSelect('work_orders', 'pn,numero_wo,status,qtd', (query) => query.ilike('pn', `${prefix}%`), { motivo: `WO por prefixo ${prefix}`, limit: 500 }),
