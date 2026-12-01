@@ -33,6 +33,7 @@ async function recordPpuDocumentaryEvidence(book,equipment,row,{fileHash,fileNam
  }
  if(current.ativo===false||later)return 'HISTORICAL_EVENT';
  if(same)return 'SAME_LOCATION';
+ if(!loc(current.local_atual)&&['','DESCONHECIDO','DESCONHECIDA'].includes(code(current.categoria_local_atual)))return 'HISTORICAL_EVENT';
  // Existing pending-conflict mechanism: candidate is never the current state.
  await book.upsertPendingLocationConflict(current,{
    categoria_local_atual:eligiblePolicy(policy)?'PPU':'DESCONHECIDO',
@@ -50,20 +51,25 @@ function applySerialAvailabilityGuard(rows,context){
  return rows.map(r=>{
   if(!serialRow(r)||custody(r))return r;
   const k=key(r),matches=states.get(k)||[],e=matches[0],rawCount=official.get(k)||0;
-  let reason=null,duplicate=false;
+  let reason=null,duplicate=false,unverified=false;
   if(!sn(r.sn)||qty(r)!==1)reason='IDENTIDADE_SERIAL_A_CONFIRMAR';
   else if(receipt(r)&&rawCount>0){reason='RECIBO_SERIAL_JA_ESCRITURADO';duplicate=true;}
   else if((receipt(r)?pending.get(k):rawCount)>1||matches.length>1)reason='IDENTIDADE_SERIAL_DUPLICADA';
+  else if(!receipt(r)&&rawCount!==1)reason='IDENTIDADE_SERIAL_A_CONFIRMAR';
   else if(!e||e.ativo!==true)reason='CADASTRO_SERIAL_A_CONFIRMAR';
   else if(e.pending_conflict)reason='CONFLITO_DE_LOCALIZACAO';
-  else if(!['PPU',...(receipt(r)?['RECEBIMENTO']:[])].includes(code(e.categoria_local_atual)))reason='CUSTODIA_NAO_CONFIRMADA_NO_PPU';
-  else if(code(e.condicao_atual)!=='PRONTO_USO'||/INOPER|CANIB|CONDEN|IRREPAR|PANE|REPAR|BAIXAD|DESCART/.test(code(e.status_atual)))reason='CONDICAO_TECNICA_NAO_LIBERADA';
-  else if(code(e.confianca_localizacao)!=='CONFIRMADA')reason='LOCALIZACAO_FISICA_NAO_CONFIRMADA';
-  else if(!receipt(r)&&loc(e.local_atual)!==loc(r.localizacao))reason='DIVERGENCIA_ESCRITURAL_FISICA';
-  else if(receipt(r)&&code(e.categoria_local_atual)==='PPU'&&loc(e.local_atual)!==loc(r.localizacao))reason='DIVERGENCIA_ESCRITURAL_FISICA';
-  if(!reason)return r;
+  else {
+    const category=code(e.categoria_local_atual),condition=code(e.condicao_atual),confidence=code(e.confianca_localizacao);
+    const unknown=['','DESCONHECIDO','DESCONHECIDA','NAO_INFORMADO','NÃO_INFORMADO','A_CONFIRMAR','PENDENTE'];
+    if(!unknown.includes(category)&&!['PPU',...(receipt(r)?['RECEBIMENTO']:[])].includes(category))reason='CUSTODIA_FORA_DO_PPU';
+    else if((!unknown.includes(condition)&&condition!=='PRONTO_USO')||/INOPER|CANIB|CONDEN|IRREPAR|PANE|REPAR|BAIXAD|DESCART/.test(code(e.status_atual)))reason='CONDICAO_TECNICA_NAO_LIBERADA';
+    else if(category==='PPU'&&loc(e.local_atual)&&loc(e.local_atual)!==loc(r.localizacao))reason='DIVERGENCIA_ESCRITURAL_FISICA';
+    else if(condition!=='PRONTO_USO'||confidence!=='CONFIRMADA'||unknown.includes(category)||!loc(e.local_atual))unverified=true;
+  }
+  if(!reason)return {...r,serial_disponibilidade_confirmada:!unverified,
+    serial_guard_status:unverified?'SALDO_ESCRITURAL_NAO_CONFIRMADO':'DISPONIBILIDADE_CONFIRMADA'};
   return {...r,quantidade_escritural:qty(r),quantidade_controlada:duplicate?0:Number(r.quantidade_controlada??r.quantidade)||0,
-    quantidade_disponivel:0,disponivel_operacional:false,serial_guard_reason:reason,
+    quantidade_disponivel:0,disponivel_operacional:false,serial_disponibilidade_confirmada:false,serial_guard_status:'BLOQUEADO',serial_guard_reason:reason,
     localizacao_fisica_confirmada:e&&code(e.confianca_localizacao)==='CONFIRMADA'?e.local_atual:null};
  });
 }

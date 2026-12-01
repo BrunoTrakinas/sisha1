@@ -233,6 +233,7 @@ function aggregatePpuDetails(rows = []) {
                 quantidade_controlada: 0,
                 quantidade_disponivel: 0,
                 serial_guard_reason: row.serial_guard_reason || null,
+                serial_guard_status: row.serial_guard_status || null,
                 localizacao_fisica_confirmada: row.localizacao_fisica_confirmada || null,
             });
         }
@@ -1212,6 +1213,7 @@ exports.searchItems = async (req, res) => {
                 .filter((p) => p.origem_saldo === 'RECIBO_PENDENTE')
                 .reduce((acc, p) => acc + operationalQuantity(p), 0);
             item.ppu_serial_em_conferencia_qtd = myPpu.filter(p=>p.serial_guard_reason).reduce((acc,p)=>acc+(Number(p.quantidade_escritural??p.quantidade)||0),0);
+            item.ppu_serial_escritural_nao_confirmado_qtd = myPpu.filter(p=>p.serial_guard_status==='SALDO_ESCRITURAL_NAO_CONFIRMADO').reduce((acc,p)=>acc+operationalQuantity(p),0);
             item.ppu_detalhes = aggregatePpuDetails(myPpu);
             item.ppu_locais = item.ppu_detalhes.length > 0
                 ? item.ppu_detalhes.map((p) => `${p.localizacao} (${p.quantidade})`).join(' | ')

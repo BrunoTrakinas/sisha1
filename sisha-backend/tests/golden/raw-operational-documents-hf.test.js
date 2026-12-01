@@ -75,8 +75,12 @@ test('Inventário Geral PPU também alimenta identidade PN+SN do Livro sem inven
   assert.match(reader,/pending\?null:identity/);
   assert.match(reader,/document_rows:group/);
   const importer=fs.readFileSync(path.join(__dirname,'../../src/services/rawOperationalDocumentImportService.js'),'utf8');
-  assert.match(importer,/source_type:'INVENTARIO_PPU'/);
-  assert.match(importer,/confirmedTransition:false/);
+  const guard=fs.readFileSync(path.join(__dirname,'../../src/services/ppuSerialAvailabilityGuardService.js'),'utf8');
+  assert.match(importer,/recordPpuDocumentaryEvidence/);
+  assert.match(guard,/source_type:'INVENTARIO_PPU'/);
+  assert.match(guard,/historical_only:true,documentary_only:true,project_current_state:false/);
+  assert.match(guard,/upsertPendingLocationConflict/);
+  assert.doesNotMatch(guard,/addProjectedEvent|confirmedTransition:true/);
 });
 
 test('Controle de Inspeção reutiliza A1.1 em vez de criar segunda verdade de disponibilidade',()=>{

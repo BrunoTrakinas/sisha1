@@ -7,13 +7,19 @@ const r={pn:'FIXTURE',sn:'0001',quantidade:1,quantidade_disponivel:1,localizacao
 const e={id:1,pn:'FIXTURE',sn:'0001',ativo:true,categoria_local_atual:'PPU',local_atual:'A-1',condicao_atual:'PRONTO_USO',status_atual:'PRONTO_USO',confianca_localizacao:'CONFIRMADA'};
 const policy={ativo:true,contabiliza_ppu:true,destino_contabilizacao:'PPU',situacao_operacional:'DISPONIVEL'};
 const ctx=(x=e,official=[r])=>({equipments:x?[x]:[],official});
-test('R8HF2 blocks conflicting/inapt/unknown serials but preserves documentary quantity and spares',()=>{
+test('R8HF2 blocks contradictory serial evidence but distinguishes unconfirmed legacy balance',()=>{
  const spare={pn:'FIXTURE',quantidade:7,localizacao:'A-1',origem_saldo:'PPU_OFICIAL'};
- for(const patch of [{categoria_local_atual:'RECEX'},{condicao_atual:'INOPERANTE'},{condicao_atual:'CANIBAL'},{condicao_atual:'AGUARDANDO_TESTE'},{condicao_atual:'DESCONHECIDA'},{pending_conflict:true},{local_atual:'B-1'},{confianca_localizacao:'ALTA'},{ativo:false},{status_atual:'EM_REPARO'}]){
+ for(const patch of [{categoria_local_atual:'RECEX'},{condicao_atual:'INOPERANTE'},{condicao_atual:'CANIBAL'},{condicao_atual:'AGUARDANDO_TESTE'},{pending_conflict:true},{local_atual:'B-1'},{ativo:false},{status_atual:'EM_REPARO'}]){
   const out=applySerialAvailabilityGuard([r,spare],ctx({...e,...patch}));
   assert.equal(operationalQuantity(out[0]),0);assert.equal(out[0].quantidade,1);assert.equal(out[1],spare);
  }
- assert.equal(operationalQuantity(applySerialAvailabilityGuard([r],ctx())[0]),1);
+ const verified=applySerialAvailabilityGuard([r],ctx())[0];
+ assert.equal(operationalQuantity(verified),1);assert.equal(verified.serial_disponibilidade_confirmada,true);
+ for(const patch of [{condicao_atual:'DESCONHECIDA'},{confianca_localizacao:'ALTA'},{categoria_local_atual:'DESCONHECIDO',local_atual:null}]){
+  const unverified=applySerialAvailabilityGuard([r],ctx({...e,...patch}))[0];
+  assert.equal(operationalQuantity(unverified),1);assert.equal(unverified.serial_disponibilidade_confirmada,false);
+  assert.equal(unverified.serial_guard_status,'SALDO_ESCRITURAL_NAO_CONFIRMADO');
+ }
  assert.equal(operationalQuantity(applySerialAvailabilityGuard([r],ctx(null))[0]),0);
  assert.equal(operationalQuantity(applySerialAvailabilityGuard([r],ctx(e,[r,r]))[0]),0);
  assert.throws(()=>applySerialAvailabilityGuard([r],null));

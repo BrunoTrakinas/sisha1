@@ -301,19 +301,21 @@ export default function ConsultaItens() {
 
                             <div className="w-full md:w-auto md:min-w-[11rem] mt-0 md:mt-0 flex flex-col items-stretch md:items-end">
                                 <span className={`py-2.5 px-5 sm:px-6 rounded-xl text-lg sm:text-xl font-black shadow-sm text-center ${item.ppu_qtd > 0 ? 'bg-blue-600 text-white' : 'bg-slate-800 text-white'}`}>
-                                    PPU disponível: {formatQuantity(item.ppu_qtd || 0)} un
+                                    PPU {Number(item.ppu_serial_escritural_nao_confirmado_qtd||0)>0?'saldo de referência':'disponível'}: {formatQuantity(item.ppu_qtd || 0)} un
                                 </span>
                                 {Number(item.ppu_custodia_qtd || 0) > 0 ? (
                                     <div className="mt-1 text-[10px] sm:text-[11px] font-black text-slate-500 text-center md:text-right">
                                         Controlado no PPU: {formatQuantity(item.ppu_total_controlado_qtd || 0)} un • em caixa: {formatQuantity(item.ppu_custodia_qtd || 0)} un
                                     </div>
                                 ) : null}
+                                {Number(item.ppu_serial_escritural_nao_confirmado_qtd||0)>0&&<div className="mt-1 text-[11px] text-amber-700 font-bold">{formatQuantity(item.ppu_serial_escritural_nao_confirmado_qtd)} un seriais escriturais • aptidão/custódia não confirmadas</div>}
                                 {Number(item.ppu_serial_em_conferencia_qtd||0)>0&&<div className="mt-1 text-[11px] text-amber-700 font-bold">Registros seriais em conferência: {formatQuantity(item.ppu_serial_em_conferencia_qtd)} • não disponíveis</div>}
                                 {(item.ppu_qtd > 0 || Number(item.ppu_serial_em_conferencia_qtd||0)>0 || (item.recibos_incorporados || []).some((row) => row.destino_estoque === 'PPU')) && (
                                     <div className="mt-2 w-full md:w-[23rem] space-y-1.5">
                                         {(item.ppu_detalhes || []).map((saldo, saldoIndex) => (
                                             <div key={`${saldo.origem_saldo}-${saldo.recebimento_item_id || saldoIndex}`} className={`text-[10px] sm:text-[11px] font-black px-2.5 py-2 rounded-lg border ${saldo.origem_saldo === 'RECIBO_PENDENTE' ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                                                 <span>{formatQuantity(saldo.quantidade)} un • {saldo.origem_saldo === 'RECIBO_PENDENTE' ? simplifyReceiptLocation(saldo.localizacao, saldo.numero_recibo) : saldo.localizacao}</span>
+                                                {saldo.serial_guard_status==='SALDO_ESCRITURAL_NAO_CONFIRMADO'&&<div className="text-amber-700 font-bold mt-1">Saldo escritural — disponibilidade física não confirmada</div>}
                                                 {saldo.serial_guard_reason&&<div className="text-amber-700 font-bold mt-1">Escritural • não disponível — {String(saldo.serial_guard_reason).replace(/_/g,' ')}{saldo.localizacao_fisica_confirmada?' • posição física confirmada: '+saldo.localizacao_fisica_confirmada:''}</div>}
                                                 {saldo.origem_saldo === 'RECIBO_PENDENTE'
                                                     ? saldo.locrec_consultivo
