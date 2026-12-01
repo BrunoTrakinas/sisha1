@@ -54,3 +54,15 @@ test('R8HF2 documentary evidence cannot move equipment or change condition; date
  await recordPpuDocumentaryEvidence(book,state,{...r,source_row:12},{...opt,policy:{...policy,contabiliza_ppu:false}});
  assert.equal(calls[1][1].categoria_local_atual,'DESCONHECIDO');
 });
+
+test('R8HF2 Radar describes pending availability in plain Portuguese without changing internal status codes',()=>{
+ const fs=require('node:fs');
+ const path=require('node:path');
+ const src=fs.readFileSync(path.join(__dirname,'../../../sisha-frontend/src/pages/ConsultaItens.jsx'),'utf8');
+ assert.match(src,/saldo para consulta/);
+ assert.match(src,/falta confirmar localização ou condição de uso/);
+ assert.match(src,/Registrado no sistema — disponibilidade ainda não confirmada/);
+ assert.match(src,/serialReviewLabel\(saldo\.serial_guard_reason\)/);
+ assert.match(src,/SALDO_ESCRITURAL_NAO_CONFIRMADO/);
+ assert.doesNotMatch(src,/Saldo escritural|un seriais escriturais|Escritural • não disponível/);
+});
