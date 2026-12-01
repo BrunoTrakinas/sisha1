@@ -233,3 +233,21 @@ begin
 end
 $r8hf$;
 rollback;
+
+begin;
+set local role service_role;
+insert into public.equipamentos_serializados(id,pn,sn,ativo,categoria_local_atual,local_atual,condicao_atual,status_atual,confianca_localizacao)
+ values(991,'FIXTURE SERIAL','0001',true,'RECEX','Z','INOPERANTE','INOPERANTE','CONFIRMADA');
+insert into public.equipamento_eventos(equipamento_id,tipo_evento,invalidado,payload) values(991,'CONFLITO_LOCALIZACAO',true,'{"conflito_status":"PENDENTE"}');
+insert into public.estoque_ppu(pn,sn,quantidade,localizacao) values('FIXTURESERIAL','0001',1,'A-1');
+do $r8hf2test$
+declare c jsonb:=public.sisha_ppu_r8hf2_serial_context(array['FIXTURESERIAL']);
+begin
+ if jsonb_array_length(c->'equipments')<>1 or jsonb_array_length(c->'official')<>1 or c->'equipments'->0->>'categoria_local_atual'<>'RECEX' or c->'equipments'->0->>'pending_conflict'<>'true'
+ then raise exception 'R8HF2 identity/state read failed';end if;
+ if has_function_privilege('anon','public.sisha_ppu_r8hf2_serial_context(text[])','EXECUTE') or has_function_privilege('authenticated','public.sisha_ppu_r8hf2_serial_context(text[])','EXECUTE')
+ then raise exception 'R8HF2 ACL leak';end if;
+ raise notice 'R8HF2 PASS normalized serial context, pending conflict and server-only ACL';
+end
+$r8hf2test$;
+rollback;

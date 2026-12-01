@@ -308,11 +308,13 @@ export default function ConsultaItens() {
                                         Controlado no PPU: {formatQuantity(item.ppu_total_controlado_qtd || 0)} un • em caixa: {formatQuantity(item.ppu_custodia_qtd || 0)} un
                                     </div>
                                 ) : null}
-                                {(item.ppu_qtd > 0 || (item.recibos_incorporados || []).some((row) => row.destino_estoque === 'PPU')) && (
+                                {Number(item.ppu_serial_em_conferencia_qtd||0)>0&&<div className="mt-1 text-[11px] text-amber-700 font-bold">Registros seriais em conferência: {formatQuantity(item.ppu_serial_em_conferencia_qtd)} • não disponíveis</div>}
+                                {(item.ppu_qtd > 0 || Number(item.ppu_serial_em_conferencia_qtd||0)>0 || (item.recibos_incorporados || []).some((row) => row.destino_estoque === 'PPU')) && (
                                     <div className="mt-2 w-full md:w-[23rem] space-y-1.5">
                                         {(item.ppu_detalhes || []).map((saldo, saldoIndex) => (
                                             <div key={`${saldo.origem_saldo}-${saldo.recebimento_item_id || saldoIndex}`} className={`text-[10px] sm:text-[11px] font-black px-2.5 py-2 rounded-lg border ${saldo.origem_saldo === 'RECIBO_PENDENTE' ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                                                 <span>{formatQuantity(saldo.quantidade)} un • {saldo.origem_saldo === 'RECIBO_PENDENTE' ? simplifyReceiptLocation(saldo.localizacao, saldo.numero_recibo) : saldo.localizacao}</span>
+                                                {saldo.serial_guard_reason&&<div className="text-amber-700 font-bold mt-1">Escritural • não disponível — {String(saldo.serial_guard_reason).replace(/_/g,' ')}{saldo.localizacao_fisica_confirmada?' • posição física confirmada: '+saldo.localizacao_fisica_confirmada:''}</div>}
                                                 {saldo.origem_saldo === 'RECIBO_PENDENTE'
                                                     ? saldo.locrec_consultivo
                                                         ? <span className="block mt-0.5">Recibo {saldo.numero_recibo || 'sem número'} • {saldo.locrec_status === 'SALDO_REMANESCENTE_LOCAL_A_CONFIRMAR' ? 'Saldo restante do Recibo — localização a confirmar após incorporação' : saldo.locrec_status === 'AGUARDANDO_PROCESSAMENTO' ? 'LOCREC sem direcionamento — HANGAR' : saldo.locrec_status === 'PROCESSAMENTO_PARCIAL' ? 'LOCREC parcialmente processado' : 'localização informada pelo LOCREC'}</span>

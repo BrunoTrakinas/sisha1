@@ -492,4 +492,27 @@ $r7finish$;
 revoke all on function public.sisha_ppu_r7_book_finish(uuid,uuid,boolean,jsonb,text) from public,anon,authenticated,service_role;
 grant execute on function public.sisha_ppu_r7_book_finish(uuid,uuid,boolean,jsonb,text) to service_role;
 
+
+-- R8HF2: server-only physical state and raw serial identity read.
+create function public.sisha_ppu_r8hf2_serial_context(p_pns text[])
+returns jsonb language sql stable security invoker set search_path=pg_catalog
+as $r8hf2$
+with wanted as (
+ select distinct upper(regexp_replace(btrim(x),'[[:space:]]+','','g')) pn from unnest(p_pns) x
+ where nullif(btrim(x),'') is not null
+), eq as (
+ select e.id,e.pn,e.sn,e.ativo,e.categoria_local_atual,e.local_atual,e.condicao_atual,e.status_atual,e.confianca_localizacao,
+ exists(select 1 from public.equipamento_eventos ev where ev.equipamento_id=e.id and ev.tipo_evento='CONFLITO_LOCALIZACAO'
+ and ev.invalidado is true and ev.payload->>'conflito_status'='PENDENTE') pending_conflict
+ from public.equipamentos_serializados e join wanted w on w.pn=upper(regexp_replace(btrim(e.pn),'[[:space:]]+','','g'))
+), stock as (
+ select s.pn,s.sn from public.estoque_ppu s join wanted w on w.pn=upper(regexp_replace(btrim(s.pn),'[[:space:]]+','','g'))
+ where nullif(btrim(s.sn),'') is not null and s.quantidade>0
+)
+select jsonb_build_object('equipments',coalesce((select jsonb_agg(to_jsonb(eq) order by id) from eq),'[]'::jsonb),
+ 'official',coalesce((select jsonb_agg(to_jsonb(stock)) from stock),'[]'::jsonb));
+$r8hf2$;
+revoke all on function public.sisha_ppu_r8hf2_serial_context(text[]) from public,anon,authenticated,service_role;
+grant execute on function public.sisha_ppu_r8hf2_serial_context(text[]) to service_role;
+
 commit;
